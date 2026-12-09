@@ -449,7 +449,17 @@ function countModels(r) { return r.brands.reduce((a, b) => a + b.nf, 0); }
 function brandOf(f) { return BR[f.r + '/' + f.b] || {id: f.b, n: f.l || '', mk: '', cats: []}; }
 function ramaOf(rid) { return CAT.ramas.find(x => x.id === rid); }
 function lineOf(f) { const b = brandOf(f); const l = f.l || ''; return l && norm(l) !== norm(b.n) && !norm(b.n).includes(norm(l)) && !norm(b.mk).includes(norm(l)) ? b.n + ' · ' + l : b.n; }
-function imgSrc(fid) { return FAM[fid] && FAM[fid].img ? 'img/' + fid + '.webp' : NOIMG; }
+let BLOB = null;   // dentro del visor de Claude las fotos llegan empaquetadas (img/pack-*.json) y se sirven como blob:
+function imgSrc(fid) { if (!FAM[fid] || !FAM[fid].img) return NOIMG; if (BLOB) return BLOB[fid] || NOIMG; return 'img/' + fid + '.webp'; }
+async function loadPacks() {
+  const idx = await fetch('img/packs.json').then(r => r.json());
+  const map = {};
+  await Promise.all(idx.map(u => fetch(u).then(r => r.json()).then(pk => Object.keys(pk).forEach(fid => {
+    const bin = atob(pk[fid]); const a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+    map[fid] = URL.createObjectURL(new Blob([a], {type: 'image/webp'}));
+  }))));
+  BLOB = map;
+}
 /* Código que se muestra: sin el prefijo de la marca; las piezas sin código en el catálogo quedan en blanco */
 function dispCode(k) { const s = String(k || ''); const c = s.includes(':') ? s.slice(s.indexOf(':') + 1) : s; return c.startsWith('~') ? '' : c; }
 function codeText(k) { return dispCode(k) || 's/código'; }
@@ -901,11 +911,11 @@ function viewAbout() {
     <p class="small">Idea y docencia: R.E.D · Versión 2: ${CAT.ramas.reduce((a, r) => a + r.brands.length, 0)} marcas en 4 ramas, ${Object.keys(FAM).length} modelos con foto.</p>
     <p class="small"><a href="https://rodolfoemanuelduran-dotcom.github.io/lista-de-obra/cartel/" target="_blank" rel="noopener">Cartel con QR para imprimir y compartir la app</a></p>
     <p class="small">Nombres técnicos, códigos y fotos de los catálogos de cada fabricante: Grupo Dema (Acqua System, Duratop X y XR, Sigas, Tubotherm, galvanizado y epoxi), Saladillo (Hidro3, Awaduct, Acustik, Rigid, Terra, Drena, Fusiogas, Hidroflex), Tigre, Polimex Azul Fusión, IPS Fusión y PCS Polytherm. No es una app oficial de ningún fabricante. Confirmá precios y disponibilidad con tu comercio.</p></section>
-    <section class="form" aria-label="Fotos sin señal">
+    ${IN_VIEWER ? '' : `<section class="form" aria-label="Fotos sin señal">
       <div class="form-head"><h2>Usar sin señal</h2></div>
       <p class="full muted" style="font-size:14.5px">La app guarda las fotos que vas mirando. Si vas a una obra sin señal, bajá antes todas las fotos (unos 8 MB, mejor con wifi).</p>
       <div class="full"><button class="btn" data-act="photos">${ICON.download}Bajar todas las fotos</button></div>
-    </section>`;
+    </section>`}`;
 }
 
 /* ---------- Barra inferior ---------- */
@@ -1296,7 +1306,7 @@ async function makeListPDF(o) {
   const items = sortedItems(o); const p = S.perfil;
   const images = []; const imgName = {};
   const fids = Array.from(new Set(items.map(x => x.fid)));
-  for (const fid of fids) { if (!FAM[fid].img) continue; try { const data = await jpegOf('img/' + fid + '.webp', 120); imgName[fid] = 'I' + (images.length + 1); images.push({name: imgName[fid], w: 120, h: 120, data}); } catch (e) {} }
+  for (const fid of fids) { if (!FAM[fid].img) continue; try { const data = await jpegOf(imgSrc(fid), 120); imgName[fid] = 'I' + (images.length + 1); images.push({name: imgName[fid], w: 120, h: 120, data}); } catch (e) {} }
   let logoName = null;
   const LW = 440, LH = Math.round(440 * LOGO_H / LOGO_W);
   try { const data = await jpegOf(LOGO, LW, LH); logoName = 'L1'; images.push({name: logoName, w: LW, h: LH, data}); } catch (e) {}
@@ -1417,6 +1427,7 @@ async function boot() {
     const res = await fetch('catalog.json');
     if (!res.ok) throw new Error('HTTP ' + res.status);
     indexCatalog(await res.json()); setupBoost(); migrateItems();
+    if (IN_VIEWER) { $('#view').innerHTML = '<p class="loading">Cargando fotos…</p>'; try { await loadPacks(); } catch (e) { console.error(e); } }
     cur(); render();
   } catch (e) {
     console.error(e);
